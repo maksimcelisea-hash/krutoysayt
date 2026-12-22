@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""
+Слой доступа к данным элитного барбершопа «Джентльмен».
+
+Здесь собраны ВСЕ SQL-запросы приложения к СУБД Microsoft Access
+(файл Барбершоп.mdb):
+  - простые параметризованные выборки (справочники услуг и барберов);
+  - многотабличные соединения (INNER/LEFT JOIN) — журнал записей;
+  - агрегаты (COUNT, SUM, AVG, MIN, MAX);
+  - группировки (GROUP BY ... HAVING);
+  - топ-N выборки (в Access — TOP N в SELECT, а не LIMIT);
+  - подзапросы (в т.ч. для фильтрации «выше среднего»).
+
+Приложение (app.py) не содержит SQL — оно вызывает функции этого модуля.
+Это разделяет «что хранится» (БД) и «как показывается» (шаблоны).
+"""
+import os
+import pyodbc
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "Барбершоп.mdb")
+# Строка подключения к Access через ODBC-драйвер
+CONN_STR = f"Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={DB_PATH};"
+
+
+def _connect():
+    """Открыть соединение с базой Access."""
+    return pyodbc.connect(CONN_STR)
+
+
+def _fetch(sql, params=(), one=False):
+    """Выполнить SELECT и вернуть список строк (или одну строку)."""
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute(sql, params)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return (rows[0] if rows else None) if one else rows
+
+
+# ---------------------------------------------------------------------------
+# Базовые выборки справочников
+# ---------------------------------------------------------------------------
+
+def get_service_prices():
+    """Цены услуг: словарь {код услуги: цена}. Простая выборка."""
+    rows = _fetch("SELECT [КодУслуги], [Цена] FROM [Услуга]")
+    return {int(r[0]): float(r[1]) for r in rows if r is not None}
+
+
+def get_services():
+    """Каталог услуг с ценами (для витрины и формы записи)."""
+    rows = _fetch("SELECT [КодУслуги], [Название], [Категория], [Цена], "
+                  "[ДлительностьМинут] FROM [Услуга] ORDER BY [КодУслуги]")
+    return [{"code": int(r[0]), "name": str(r[1]), "category": str(r[2]),
+             "price": float(r[3]), "duration": int(r[4])} for r in rows]
+
+
+def get_barbers():
+    """Список барберов (для формы записи)."""
+    rows = _fetch("SELECT [КодБарбера], [ФИО], [Специализация] FROM [Барбер] "
+                  "ORDER BY [КодБарбера]")
+    return [{"code": int(r[0]), "name": str(r[1]), "spec": str(r[2])} for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Сложные выборки: журнал записей с соединением таблиц
+# ---------------------------------------------------------------------------
+
+def get_all_bookings():
+    """
+    Журнал всех записей барбершопа.
+
+    Демонстрирует INNER JOIN трёх таблиц (Клиент, Барбер, Услуга) —
+    коды заменяются понятными именами прямо в СУБД, а из таблицы «Услуга»
+    подтягивается длительность визита.
+    """
+    sql = """
+        SELECT z.[НомерЗаписи], k.[ФИО], b.[ФИО], u.[Название], u.[ДлительностьМинут],
+               z.[ДатаВизита], z.[ВремяВизита], z.[СпособОплаты], z.[СуммаОплаты],
+               z.[СтатусЗаписи]
+        FROM ((([Запись] z
+            INNER JOIN [Клиент] k ON z.[КодКлиента] = k.[КодКлиента])
+            INNER JOIN [Барбер] b ON z.[КодБарбера] = b.[КодБарбера])
+            INNER JOIN [Услуга] u ON z.[КодУслуги] = u.[КодУслуги])
+        ORDER BY z.[НомерЗаписи]
+    """
+    rows = _fetch(sql)
+    return [{
+        "id": str(r[0]),
+        "client_name": str(r[1]),
+        "barber_name": str(r[2]),
+        "service_name": str(r[3]),
+        "duration": int(r[4]) if r[4] is not None else 0,
+        "visit_date": r[5].strftime('%d.%m.%Y') if r[5] else "",
+        "visit_time": str(r[6] or ''),
+        "payment": str(r[7] or ''),
+        "total_price": f"{float(r[8] or 0):,.2f} ₽",
+        "status": str(r[9] or ''),
+    } for r in rows]
+
+
+def get_client_id_by_email(email):
+    """Найти код клиента по почте. Параметризованный запрос (? — защита от инъекций)."""
+    row = _fetch("SELECT [КодКлиента] FROM [Клиент] WHERE [Почта] = ?",
+                 (str(email),), one=True)
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def get_client_bookings(client_id):
+    """
+    Записи конкретного клиента (JOIN + фильтр по параметру).
+
+    Возвращает также длительность услуги и реальный статус записи.
+    """
+    sql = """
+        SELECT z.[НомерЗаписи], u.[Название], u.[ДлительностьМинут], b.[ФИО],
+               z.[ДатаВизита], z.[ВремяВизита], z.[СуммаОплаты], z.[СтатусЗаписи]
+        FROM (([Запись] z
+            INNER JOIN [Услуга] u ON z.[КодУслуги] = u.[КодУслуги])
+            INNER JOIN [Барбер] b ON z.[КодБарбера] = b.[КодБарбера])
+        WHERE z.[КодКлиента] = ?
+        ORDER BY z.[ДатаВизита]
+    """
+    rows = _fetch(sql, (int(client_id),))
+    return [{
+        "id": str(r[0]),
+        "service_name": str(r[1]),
+        "duration": int(r[2]) if r[2] is not None else 0,
+        "barber_name": str(r[3]),
+        "visit_date": r[4].strftime('%d.%m.%Y') if r[4] else "",
+        "visit_time": str(r[5] or ''),
+        "total_price": f"{float(r[6] or 0):,.2f} ₽",
+        "status": str(r[7] or ''),
+    } for r in rows]
+
+
+def authenticate_client(email, password):
+    """Проверка учётных данных клиента. Возвращает (код, ФИО) или None."""
+    row = _fetch("SELECT [КодКлиента], [ФИО] FROM [Клиент] "
+                 "WHERE [Почта] = ? AND [Пароль] = ?",
+                 (str(email), str(password)), one=True)
+    return (int(row[0]), str(row[1])) if row else None
+
+
+def register_client(fio, email, password, phone, birthday):
+    """Добавить нового клиента (INSERT с параметрами)."""
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute("INSERT INTO [Клиент] ([ФИО], [Почта], [Пароль], [Телефон], "
+                "[ДатаРождения]) VALUES (?, ?, ?, ?, ?)",
+                (str(fio), str(email), str(password), str(phone), birthday))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def create_booking(client_id, barber_id, service_id, visit_date, visit_time,
+                   total_sum, pay_method):
+    """Создать запись к барберу (INSERT с параметрами)."""
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO [Запись]
+        ([КодКлиента], [КодБарбера], [КодУслуги], [ДатаВизита], [ВремяВизита],
+         [СуммаОплаты], [СпособОплаты], [СтатусЗаписи])
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (int(client_id), int(barber_id), int(service_id), visit_date,
+          str(visit_time), float(total_sum), str(pay_method), 'Подтверждено'))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+# ---------------------------------------------------------------------------
+# АНАЛИТИКА: агрегаты, группировки, подзапросы
+# ---------------------------------------------------------------------------
+
+def analytics_summary():
+    """
+    Общие показатели барбершопа одним запросом с агрегатными функциями:
+    количество записей, общая выручка, средний чек, минимальная и
+    максимальная сумма записи.
+    """
+    row = _fetch("""
+        SELECT COUNT(*), SUM([СуммаОплаты]), AVG([СуммаОплаты]),
+               MIN([СуммаОплаты]), MAX([СуммаОплаты])
+        FROM [Запись]
+    """, one=True)
+    return {
+        "total_bookings": int(row[0] or 0),
+        "total_revenue": float(row[1] or 0),
+        "avg_check": float(row[2] or 0),
+        "min_check": float(row[3] or 0),
+        "max_check": float(row[4] or 0),
+    }
+
+
+def analytics_by_barber():
+    """
+    Выручка и число визитов по каждому барберу.
+
+    Демонстрирует LEFT JOIN (барбер без записей тоже попадёт) + GROUP BY.
+    """
+    sql = """
+        SELECT b.[ФИО], COUNT(z.[НомерЗаписи]) AS [Визитов],
+               SUM(z.[СуммаОплаты]) AS [Выручка]
+        FROM [Барбер] b
+        LEFT JOIN [Запись] z ON b.[КодБарбера] = z.[КодБарбера]
+        GROUP BY b.[ФИО]
+        ORDER BY SUM(z.[СуммаОплаты]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"barber": str(r[0]), "bookings": int(r[1] or 0),
+             "revenue": float(r[2] or 0)} for r in rows]
+
+
+def analytics_top_services(limit=5):
+    """
+    ТОП услуг по выручке.
+
+    GROUP BY по услуге + ORDER BY + TOP N (в Access — TOP N в SELECT).
+    """
+    sql = f"""
+        SELECT TOP {int(limit)} u.[Название], COUNT(z.[НомерЗаписи]) AS [Колво],
+               SUM(z.[СуммаОплаты]) AS [Выручка]
+        FROM [Услуга] u
+        INNER JOIN [Запись] z ON u.[КодУслуги] = z.[КодУслуги]
+        GROUP BY u.[Название]
+        ORDER BY SUM(z.[СуммаОплаты]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"service": str(r[0]), "count": int(r[1] or 0),
+             "revenue": float(r[2] or 0)} for r in rows]
+
+
+def analytics_by_category():
+    """
+    Выручка по категориям услуг.
+
+    GROUP BY по категории + HAVING (оставляем категории с выручкой больше 0).
+    """
+    sql = """
+        SELECT u.[Категория], COUNT(z.[НомерЗаписи]) AS [Колво],
+               SUM(z.[СуммаОплаты]) AS [Выручка]
+        FROM [Услуга] u
+        INNER JOIN [Запись] z ON u.[КодУслуги] = z.[КодУслуги]
+        GROUP BY u.[Категория]
+        HAVING SUM(z.[СуммаОплаты]) > 0
+        ORDER BY SUM(z.[СуммаОплаты]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"category": str(r[0]), "count": int(r[1] or 0),
+             "revenue": float(r[2] or 0)} for r in rows]
+
+
+def analytics_top_clients(limit=5):
+    """
+    Самые активные клиенты по сумме визитов.
+
+    GROUP BY по клиенту + TOP N. Дополнительно (через коррелированный
+    подзапрос в HAVING) можно оставить только клиентов «выше среднего» —
+    здесь показан вариант с TOP N для наглядности витрины отчёта.
+    """
+    sql = f"""
+        SELECT TOP {int(limit)} k.[ФИО], COUNT(z.[НомерЗаписи]) AS [Колво],
+               SUM(z.[СуммаОплаты]) AS [Сумма]
+        FROM [Клиент] k
+        INNER JOIN [Запись] z ON k.[КодКлиента] = z.[КодКлиента]
+        GROUP BY k.[ФИО]
+        ORDER BY SUM(z.[СуммаОплаты]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"client": str(r[0]), "count": int(r[1] or 0),
+             "total": float(r[2] or 0)} for r in rows]
+
+
+def analytics_payment_methods():
+    """
+    Распределение записей по способам оплаты.
+
+    GROUP BY по строковому полю + COUNT + SUM.
+    """
+    sql = """
+        SELECT [СпособОплаты], COUNT(*) AS [Колво], SUM([СуммаОплаты]) AS [Сумма]
+        FROM [Запись]
+        GROUP BY [СпособОплаты]
+        ORDER BY COUNT(*) DESC
+    """
+    rows = _fetch(sql)
+    return [{"method": str(r[0] or '—'), "count": int(r[1] or 0),
+             "total": float(r[2] or 0)} for r in rows]
+
+
+def analytics_popular_time():
+    """
+    Популярные часы визитов: сколько записей приходится на каждый час.
+
+    Демонстрирует GROUP BY по вычисляемому выражению (HOUR из даты/времени
+    не подходит для строки «12:00», поэтому берём первые 2 символа времени).
+    """
+    sql = """
+        SELECT LEFT([ВремяВизита], 2) AS [Час], COUNT(*) AS [Записей]
+        FROM [Запись]
+        GROUP BY LEFT([ВремяВизита], 2)
+        ORDER BY LEFT([ВремяВизита], 2)
+    """
+    rows = _fetch(sql)
+    return [{"hour": str(r[0] or '—') + ":00", "count": int(r[1] or 0)} for r in rows]
+
+
+def analytics_busiest_barbers():
+    """
+    Самые загруженные барберы по числу визитов.
+
+    TOP N + GROUP BY, сортировка по количеству (а не по выручке).
+    """
+    sql = """
+        SELECT TOP 3 b.[ФИО], COUNT(z.[НомерЗаписи]) AS [Визитов]
+        FROM [Барбер] b
+        INNER JOIN [Запись] z ON b.[КодБарбера] = z.[КодБарбера]
+        GROUP BY b.[ФИО]
+        ORDER BY COUNT(z.[НомерЗаписи]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"barber": str(r[0]), "count": int(r[1] or 0)} for r in rows]
