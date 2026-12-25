@@ -1,34 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-Веб-приложение элитного барбершопа «Джентльмен».
+Веб-приложение барбершопа «Джентльмен».
 
-Реализует:
-  - регистрацию и авторизацию клиентов;
-  - онлайн-запись к барберу с автоматическим расчётом стоимости;
-  - личный кабинет клиента со списком его визитов;
-  - панель администратора со всеми записями барбершопа;
-  - страницу аналитики (отчёты по СУБД) для роли admin.
-
-Данные хранятся в СУБД Microsoft Access (файл Барбершоп.mdb).
-Весь доступ к базе инкапсулирован в модуле db.py — здесь SQL отсутствует.
+Маршруты: главная с записью, кабинет клиента, админка и аналитика.
+Ядро — Microsoft Access (файл Барбершоп.mdb); запросы целиком в db.py.
 """
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 from datetime import datetime
 
+import config
 import db
 
 app = Flask(__name__)
-# Секретный ключ для подписи сессионных cookie (в учебном проекте условный)
-app.secret_key = "barbershop_gentleman_secret_key_123"
+app.secret_key = config.SECRET_KEY
 
-# Логин и пароль администратора барбершопа (задаются условно, не в БД)
-ADMIN_EMAIL = "admin@gentleman.ru"
-ADMIN_PASSWORD = "admin777"
+ADMIN_EMAIL = config.ADMIN_EMAIL
+ADMIN_PASSWORD = config.ADMIN_PASSWORD
 
 
 @app.route('/')
 def index():
-    """Главная страница: витрина услуг и форма онлайн-записи."""
+    """Главная: услуги, барберы и форма записи."""
     if 'user_role' not in session:
         session['user_role'] = 'guest'
         session['user_name'] = 'Гость'
@@ -39,7 +31,7 @@ def index():
     barbers = db.get_barbers()
     user_bookings = []
 
-    # Для авторизованного клиента подтягиваем только его визиты
+    # Авторизованному клиенту — только его визиты
     if session.get('user_role') == 'client_auth':
         client_id = db.get_client_id_by_email(session.get('user_email', ''))
         if client_id is not None:
@@ -57,20 +49,19 @@ def index():
 
 @app.route('/api/login', methods=['POST'])
 def login_user():
-    """Авторизация клиента или администратора."""
+    """Вход клиента или администратора."""
     try:
         data = request.json
         email = data.get('email', '').strip()
         password = data.get('password', '').strip()
 
-        # Сначала проверяем администратора (данные условные, вне БД)
+        # Админ задан в .env, в базе его нет
         if email == ADMIN_EMAIL and password == ADMIN_PASSWORD:
             session['user_role'] = 'admin'
             session['user_name'] = 'Администратор'
             session['user_email'] = email
             return jsonify({"status": "success", "role": "admin", "redirect": "/admin"}), 200
 
-        # Затем ищем клиента в базе
         client = db.authenticate_client(email, password)
         if client:
             session['user_role'] = 'client_auth'
@@ -85,7 +76,7 @@ def login_user():
 
 @app.route('/admin')
 def admin_panel():
-    """Панель администратора (доступ только роли admin)."""
+    """Панель администратора (роль admin)."""
     if session.get('user_role') != 'admin':
         return "<script>alert('Доступ заблокирован!'); window.location.href='/';</script>", 403
     return render_template("admin.html", rows=db.get_all_bookings())
@@ -93,7 +84,7 @@ def admin_panel():
 
 @app.route('/analytics')
 def analytics_page():
-    """Страница аналитики барбершопа (доступ только роли admin)."""
+    """Аналитика барбершопа (роль admin)."""
     if session.get('user_role') != 'admin':
         return "<script>alert('Доступ заблокирован!'); window.location.href='/';</script>", 403
     return render_template("analytics.html",
@@ -109,14 +100,14 @@ def analytics_page():
 
 @app.route('/logout')
 def logout():
-    """Выход из аккаунта: очистка сессии."""
+    """Выход: чистим сессию."""
     session.clear()
     return redirect(url_for('index'))
 
 
 @app.route('/api/register', methods=['POST'])
 def register_client():
-    """Регистрация нового клиента барбершопа."""
+    """Регистрация клиента барбершопа."""
     try:
         data = request.json
         fio = data.get('fio')
@@ -138,9 +129,9 @@ def register_client():
 
 @app.route('/api/book', methods=['POST'])
 def add_booking():
-    """Оформление записи к барберу с расчётом суммы из цен СУБД."""
+    """Запись к барберу; сумма считается по ценам из базы."""
     try:
-        # Запись доступна только авторизованному клиенту
+        # Только для вошедшего клиента
         if 'user_role' not in session or session.get('user_role') == 'guest':
             return jsonify({"status": "error", "message": "Необходимо войти в аккаунт!"}), 401
 
@@ -150,7 +141,6 @@ def add_booking():
         barber_id = int(data.get('barberId', 1))
         service_id = int(data.get('serviceId', 1))
 
-        # Стоимость берём из БД по коду услуги
         prices = db.get_service_prices()
         total_sum = prices.get(service_id, 2500.0)
 

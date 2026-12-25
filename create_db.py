@@ -1,33 +1,45 @@
 # -*- coding: utf-8 -*-
 """
-Создание базы данных Access для сайта элитного барбершопа «Джентльмен».
+Сборка базы Microsoft Access для барбершопа «Джентльмен».
 
 Запуск:  python create_db.py
 Результат: файл Барбершоп.mdb рядом со скриптом.
+
+Демо-пароль генерируется случайно и печатается в консоль; в репозиторий
+попадает только хеш.
 """
 import os
+import secrets
+import string
 import sys
 
-# Подключаем общий генератор баз (лежит на уровень выше, в sites\)
+# Общий генератор Access-баз лежит на уровень выше (sites\)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db_builder import (
     build_database, write_schema_version, dump_schema,
     counter, text, integer, currency, datetime_,
 )
+from werkzeug.security import generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "Барбершоп.mdb")
 
-# Демонстрационный пароль клиентов. В базе хранится ТОЛЬКО его хеш
-# (werkzeug, pbkdf2/scrypt + соль) — открытого текста в таблице нет.
-from werkzeug.security import generate_password_hash
-DEMO_PASSWORD_HASH = generate_password_hash("222")
+
+def random_password(n=10):
+    """Случайный демо-пароль (в базе хранится только его хеш)."""
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(n))
 
 
-# Описание таблиц предметной области «Барбершоп»
+CLIENT_PASSWORD = random_password()
+ADMIN_PASSWORD = random_password()
+CLIENT_HASH = generate_password_hash(CLIENT_PASSWORD)
+
+
+# Таблицы предметной области «Барбершоп»
 TABLES = [
-    # ---- Клиенты барбершопа ----
+    # Клиенты
     {
         "name": "Клиент",
         "columns": [
@@ -39,31 +51,30 @@ TABLES = [
             datetime_("ДатаРождения"),
         ],
         "primary_key": "КодКлиента",
-        # UNIQUE-индекс: почта клиента не должна повторяться
-        # (аналог UNIQUE-ограничения; Access не даёт его в CREATE TABLE).
+        # Почта уникальна; в Access UNIQUE задаётся отдельным индексом
         "indexes": [
             {"columns": ["Почта"], "unique": True, "name": "uq_pochta"},
         ],
         "rows": [
-            ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", DEMO_PASSWORD_HASH,
+            ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", CLIENT_HASH,
              "+7 (912) 341-22-10", "1994-05-14 00:00:00"),
-            ("Зайцев Матвей Савельевич", "goc-ubapayu23@mail.ru", DEMO_PASSWORD_HASH,
+            ("Зайцев Матвей Савельевич", "goc-ubapayu23@mail.ru", CLIENT_HASH,
              "+7 (923) 118-90-77", "1990-11-03 00:00:00"),
-            ("Чумакова Ева Александровна", "kibite_wobe20@mail.ru", DEMO_PASSWORD_HASH,
+            ("Чумакова Ева Александровна", "kibite_wobe20@mail.ru", CLIENT_HASH,
              "+7 (905) 774-31-55", "1997-02-27 00:00:00"),
-            ("Абрамов Максим Максимович", "papifet-uya95@mail.ru", DEMO_PASSWORD_HASH,
+            ("Абрамов Максим Максимович", "papifet-uya95@mail.ru", CLIENT_HASH,
              "+7 (916) 502-66-84", "1988-09-18 00:00:00"),
-            ("Орлов Егор Иванович", "jecet_ejihu55@mail.ru", DEMO_PASSWORD_HASH,
+            ("Орлов Егор Иванович", "jecet_ejihu55@mail.ru", CLIENT_HASH,
              "+7 (964) 887-12-39", "1992-12-01 00:00:00"),
-            ("Ершов Семён Маркович", "caluzo-buhu86@mail.ru", DEMO_PASSWORD_HASH,
+            ("Ершов Семён Маркович", "caluzo-buhu86@mail.ru", CLIENT_HASH,
              "+7 (999) 233-45-61", "1985-03-09 00:00:00"),
-            ("Егорова Валерия Львовна", "hive-koyago7@mail.ru", DEMO_PASSWORD_HASH,
+            ("Егорова Валерия Львовна", "hive-koyago7@mail.ru", CLIENT_HASH,
              "+7 (926) 401-78-23", "1996-06-25 00:00:00"),
-            ("Харитонов Георгий Кириллович", "lapavas_uta91@mail.ru", DEMO_PASSWORD_HASH,
+            ("Харитонов Георгий Кириллович", "lapavas_uta91@mail.ru", CLIENT_HASH,
              "+7 (903) 665-90-14", "1991-08-30 00:00:00"),
         ],
     },
-    # ---- Барберы (мастера) ----
+    # Барберы
     {
         "name": "Барбер",
         "columns": [
@@ -75,7 +86,7 @@ TABLES = [
             integer("СтажЛет"),
         ],
         "primary_key": "КодБарбера",
-        # Индекс по специализации — ускоряет фильтрацию барберов по профилю.
+        # Поиск барберов по профилю — по специализации
         "indexes": [
             {"columns": ["Специализация"], "name": "ix_barber_spec"},
         ],
@@ -92,7 +103,7 @@ TABLES = [
              "+7 (997) 245-90-14", "10:00-21:00", 6),
         ],
     },
-    # ---- Каталог услуг ----
+    # Каталог услуг
     {
         "name": "Услуга",
         "columns": [
@@ -104,7 +115,8 @@ TABLES = [
             integer("ДлительностьМинут"),
         ],
         "primary_key": "КодУслуги",
-        # Индекс по названию услуги — ускоряет сортировку и поиск в каталоге.
+        # Индекс по названию — для сортировки каталога.
+        # Цена > 0 и ДлительностьМинут > 0 проверяются в коде: в Access нет CHECK.
         "indexes": [
             {"columns": ["Название"], "name": "ix_service_name"},
         ],
@@ -125,7 +137,7 @@ TABLES = [
              "Окрашивание", 2200.0, 45),
         ],
     },
-    # ---- Записи клиентов ----
+    # Записи клиентов
     {
         "name": "Запись",
         "columns": [
@@ -140,13 +152,14 @@ TABLES = [
             text("СтатусЗаписи"),
         ],
         "primary_key": "НомерЗаписи",
-        # Реальные FK-связи: запись ссылается на клиента, барбера и услугу
+        # FK: запись ссылается на клиента, барбера и услугу
         "foreign_keys": [
             {"column": "КодКлиента", "ref_table": "Клиент", "ref_column": "КодКлиента"},
             {"column": "КодБарбера", "ref_table": "Барбер", "ref_column": "КодБарбера"},
             {"column": "КодУслуги", "ref_table": "Услуга", "ref_column": "КодУслуги"},
         ],
-        # Индексы по FK-полям и дате визита — ускоряют JOIN и фильтрацию.
+        # Индексы по FK и дате визита — под JOIN и фильтры. СуммаОплаты >= 0
+        # проверяется в коде.
         "indexes": [
             {"columns": ["КодКлиента"], "name": "ix_zapis_client"},
             {"columns": ["КодБарбера"], "name": "ix_zapis_barber"},
@@ -171,8 +184,23 @@ TABLES = [
 
 if __name__ == "__main__":
     build_database(DB_PATH, TABLES)
-    # Фиксируем версию схемы в служебной таблице _SchemaInfo
     write_schema_version(DB_PATH)
-    # Снимок схемы (таблицы, колонки, индексы, число строк) — вместо EXPLAIN
+    # Снимок схемы: таблицы, колонки, индексы, число строк
     dump_schema(DB_PATH, os.path.join(BASE_DIR, "schema_report.txt"))
+
     print("База создана:", DB_PATH)
+    print("-" * 50)
+    print("ДЕМО-ДОСТУПЫ (сохраните, больше не покажутся):")
+    print("  Клиент : wizi-banike39@mail.ru /", CLIENT_PASSWORD)
+    print("  Админ  : admin@gentleman.ru   /", ADMIN_PASSWORD)
+    print("-" * 50)
+
+    # Локальный .env (в репозиторий не идёт)
+    env_path = os.path.join(BASE_DIR, ".env")
+    with open(env_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# Локальная конфигурация (не коммитится). Сгенерировано create_db.py\n")
+        f.write("SECRET_KEY=" + secrets.token_hex(16) + "\n")
+        f.write("ADMIN_EMAIL=admin@gentleman.ru\n")
+        f.write("ADMIN_PASSWORD=" + ADMIN_PASSWORD + "\n")
+        f.write("DB_PATH=Барбершоп.mdb\n")
+    print("Конфигурация записана в .env (не коммитится)")

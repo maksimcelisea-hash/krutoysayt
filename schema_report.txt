@@ -13,7 +13,7 @@
    - Телефон                  VARCHAR      null=Y
    - ГрафикРаботы             VARCHAR      null=Y
    - СтажЛет                  INTEGER      null=Y
-   UNIQUE   Index_A60A0F18_C48D_4DF7 (КодБарбера)
+   UNIQUE   Index_F5B72D72_9511_4798 (КодБарбера)
    index    ix_barber_spec         (Специализация)
    строк: 5
 
@@ -27,7 +27,7 @@
    - СуммаОплаты              CURRENCY     null=Y
    - СпособОплаты             VARCHAR      null=Y
    - СтатусЗаписи             VARCHAR      null=Y
-   UNIQUE   Index_38B26540_6DCE_425B (НомерЗаписи)
+   UNIQUE   Index_5966471E_1F2E_43E6 (НомерЗаписи)
    index    fk_Запись_1            (КодКлиента)
    index    fk_Запись_2            (КодБарбера)
    index    fk_Запись_3            (КодУслуги)
@@ -44,7 +44,7 @@
    - Пароль                   VARCHAR      null=Y
    - Телефон                  VARCHAR      null=Y
    - ДатаРождения             DATETIME     null=Y
-   UNIQUE   Index_16BE963C_21E5_4CFB (КодКлиента)
+   UNIQUE   Index_7C948B09_D7A2_4366 (КодКлиента)
    UNIQUE   uq_pochta              (Почта)
    строк: 8
 
@@ -55,6 +55,6 @@
    - Категория                VARCHAR      null=Y
    - Цена                     CURRENCY     null=Y
    - ДлительностьМинут        INTEGER      null=Y
-   UNIQUE   Index_D688289E_42F0_4BDB (КодУслуги)
+   UNIQUE   Index_404616DA_5028_425F (КодУслуги)
    index    ix_service_name        (Название)
    строк: 7
