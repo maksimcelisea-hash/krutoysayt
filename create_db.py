@@ -12,11 +12,16 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db_builder import (
-    build_database, counter, text, integer, currency, datetime_,
+    build_database, write_schema_version, counter, text, integer, currency, datetime_,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "Барбершоп.mdb")
+
+# Демонстрационный пароль клиентов. В базе хранится ТОЛЬКО его хеш
+# (werkzeug, pbkdf2/scrypt + соль) — открытого текста в таблице нет.
+from werkzeug.security import generate_password_hash
+DEMO_PASSWORD_HASH = generate_password_hash("222")
 
 
 # Описание таблиц предметной области «Барбершоп»
@@ -34,21 +39,21 @@ TABLES = [
         ],
         "primary_key": "КодКлиента",
         "rows": [
-            ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", "222",
+            ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (912) 341-22-10", "1994-05-14 00:00:00"),
-            ("Зайцев Матвей Савельевич", "goc-ubapayu23@mail.ru", "222",
+            ("Зайцев Матвей Савельевич", "goc-ubapayu23@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (923) 118-90-77", "1990-11-03 00:00:00"),
-            ("Чумакова Ева Александровна", "kibite_wobe20@mail.ru", "222",
+            ("Чумакова Ева Александровна", "kibite_wobe20@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (905) 774-31-55", "1997-02-27 00:00:00"),
-            ("Абрамов Максим Максимович", "papifet-uya95@mail.ru", "222",
+            ("Абрамов Максим Максимович", "papifet-uya95@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (916) 502-66-84", "1988-09-18 00:00:00"),
-            ("Орлов Егор Иванович", "jecet_ejihu55@mail.ru", "222",
+            ("Орлов Егор Иванович", "jecet_ejihu55@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (964) 887-12-39", "1992-12-01 00:00:00"),
-            ("Ершов Семён Маркович", "caluzo-buhu86@mail.ru", "222",
+            ("Ершов Семён Маркович", "caluzo-buhu86@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (999) 233-45-61", "1985-03-09 00:00:00"),
-            ("Егорова Валерия Львовна", "hive-koyago7@mail.ru", "222",
+            ("Егорова Валерия Львовна", "hive-koyago7@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (926) 401-78-23", "1996-06-25 00:00:00"),
-            ("Харитонов Георгий Кириллович", "lapavas_uta91@mail.ru", "222",
+            ("Харитонов Георгий Кириллович", "lapavas_uta91@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (903) 665-90-14", "1991-08-30 00:00:00"),
         ],
     },
@@ -145,4 +150,6 @@ TABLES = [
 
 if __name__ == "__main__":
     build_database(DB_PATH, TABLES)
+    # Фиксируем версию схемы в служебной таблице _SchemaInfo
+    write_schema_version(DB_PATH)
     print("База создана:", DB_PATH)
