@@ -12,7 +12,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db_builder import (
-    build_database, write_schema_version, counter, text, integer, currency, datetime_,
+    build_database, write_schema_version, dump_schema,
+    counter, text, integer, currency, datetime_,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +39,11 @@ TABLES = [
             datetime_("ДатаРождения"),
         ],
         "primary_key": "КодКлиента",
+        # UNIQUE-индекс: почта клиента не должна повторяться
+        # (аналог UNIQUE-ограничения; Access не даёт его в CREATE TABLE).
+        "indexes": [
+            {"columns": ["Почта"], "unique": True, "name": "uq_pochta"},
+        ],
         "rows": [
             ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (912) 341-22-10", "1994-05-14 00:00:00"),
@@ -69,6 +75,10 @@ TABLES = [
             integer("СтажЛет"),
         ],
         "primary_key": "КодБарбера",
+        # Индекс по специализации — ускоряет фильтрацию барберов по профилю.
+        "indexes": [
+            {"columns": ["Специализация"], "name": "ix_barber_spec"},
+        ],
         "rows": [
             ("Суслов Артём Александрович", "Классические стрижки, фейд",
              "+7 (995) 399-37-40", "10:00-21:00", 8),
@@ -94,6 +104,10 @@ TABLES = [
             integer("ДлительностьМинут"),
         ],
         "primary_key": "КодУслуги",
+        # Индекс по названию услуги — ускоряет сортировку и поиск в каталоге.
+        "indexes": [
+            {"columns": ["Название"], "name": "ix_service_name"},
+        ],
         "rows": [
             ("Мужская стрижка", "Классическая стрижка с укладкой и мытьём головы",
              "Стрижка", 2500.0, 60),
@@ -132,6 +146,13 @@ TABLES = [
             {"column": "КодБарбера", "ref_table": "Барбер", "ref_column": "КодБарбера"},
             {"column": "КодУслуги", "ref_table": "Услуга", "ref_column": "КодУслуги"},
         ],
+        # Индексы по FK-полям и дате визита — ускоряют JOIN и фильтрацию.
+        "indexes": [
+            {"columns": ["КодКлиента"], "name": "ix_zapis_client"},
+            {"columns": ["КодБарбера"], "name": "ix_zapis_barber"},
+            {"columns": ["КодУслуги"], "name": "ix_zapis_service"},
+            {"columns": ["ДатаВизита"], "name": "ix_zapis_date"},
+        ],
         "rows": [
             (1, 1, 1, "2026-05-10 00:00:00", "12:00", 2500.0, "Карта", "Подтверждено"),
             (4, 2, 2, "2026-05-12 00:00:00", "15:30", 1500.0, "Наличные", "Подтверждено"),
@@ -152,4 +173,6 @@ if __name__ == "__main__":
     build_database(DB_PATH, TABLES)
     # Фиксируем версию схемы в служебной таблице _SchemaInfo
     write_schema_version(DB_PATH)
+    # Снимок схемы (таблицы, колонки, индексы, число строк) — вместо EXPLAIN
+    dump_schema(DB_PATH, os.path.join(BASE_DIR, "schema_report.txt"))
     print("База создана:", DB_PATH)
